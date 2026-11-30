@@ -3,31 +3,38 @@ import { useState } from 'react'
 import { MdCheckCircle, MdErrorOutline } from 'react-icons/md'
 import { Row, SettingsGroup } from './SettingsLayout'
 import { Input } from '@/components/ui/input'
-import { normaliseRecsUrl, type RecsClient } from '@/lib/recs/client'
+import { Switch } from '@/components/ui/switch'
+import { normaliseRecsUrl, type RecsClient, type RecsStatus as Status } from '@/lib/recs/client'
 import { recsStatusQuery } from '@/lib/recs/queries'
 import { useRecs } from '@/lib/recs/useRecs'
+import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 
-/** Coffee Recs address and key, for the Discover page. */
+/** Turning Coffee Recs on and its address, for the Discover page. */
 export function RecsSettings() {
-  const { recsUrl, recsKey, set } = useSettingsStore()
+  const { recsEnabled, recsUrl, set } = useSettingsStore()
+  const username = useSessionStore((s) => s.session?.credentials.username)
   return (
     <SettingsGroup title="Recommendations" id="recommendations">
-      <p className="py-3 text-xs text-muted-foreground">
-        The Discover page comes from Coffee Recs, a separate service that matches your library with MusicBrainz. It must allow this site ({location.origin}) in its CORS_ORIGINS.
-      </p>
-      <Row label="Address">
-        <CommitInput value={recsUrl} onCommit={(v) => set({ recsUrl: normaliseRecsUrl(v) })} placeholder="https://recs.example.com" aria-label="Coffee Recs address" />
+      <Row
+        label="Recommendations"
+        description={`The Discover page, from Coffee Recs: a separate service that matches your library with MusicBrainz. It signs in as ${username ?? 'you'} with your Navidrome login, so it must use the same Navidrome server, and allow this site (${location.origin}) in its CORS_ORIGINS.`}
+      >
+        <Switch checked={recsEnabled} onCheckedChange={(v) => set({ recsEnabled: v })} aria-label="Recommendations" />
       </Row>
-      <Row label="API key" description="The service's API_KEY. Stored in this browser.">
-        <CommitInput value={recsKey} onCommit={(v) => set({ recsKey: v.trim() })} type="password" placeholder="Key" aria-label="Coffee Recs API key" autoComplete="off" />
-      </Row>
-      <RecsStatusRow />
+      {recsEnabled && (
+        <>
+          <Row label="Address">
+            <CommitInput value={recsUrl} onCommit={(v) => set({ recsUrl: normaliseRecsUrl(v) })} placeholder="https://recs.example.com" aria-label="Coffee Recs address" />
+          </Row>
+          <RecsStatusRow />
+        </>
+      )}
     </SettingsGroup>
   )
 }
 
-/** Saves on blur or Enter, so a half-typed key doesn't fire a request per keystroke. */
+/** Saves on blur or Enter, so a half-typed address doesn't fire a request per keystroke. */
 function CommitInput({ value, onCommit, ...props }: { value: string; onCommit: (value: string) => void } & Omit<React.ComponentProps<'input'>, 'value' | 'onChange'>) {
   const [draft, setDraft] = useState(value)
   const [prev, setPrev] = useState(value)
@@ -69,12 +76,20 @@ function RecsStatus({ recs }: { recs: RecsClient }) {
         ) : (
           <>
             <MdCheckCircle className="size-4 shrink-0 text-section-ink" />
-            <span className="truncate">
-              Coffee Recs {data.version} · {data.library.confirmed} of {data.library.artists + data.library.albums} items matched
+            <span className="truncate" title={`Coffee Recs ${data.version}`}>
+              {connectionSummary(data)}
             </span>
           </>
         )}
       </span>
     </Row>
   )
+}
+
+/** "Signed in as alice · 120 of 150 items matched", or what the first sync is up to. */
+function connectionSummary(status: Status): string {
+  const who = `Signed in as ${status.user.display_name || status.user.username}`
+  if (status.user.state !== 'ready') return `${who} · preparing your recommendations…`
+  const { confirmed, artists, albums } = status.library
+  return `${who} · ${confirmed} of ${artists + albums} items matched`
 }

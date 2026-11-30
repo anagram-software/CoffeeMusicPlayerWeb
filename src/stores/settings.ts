@@ -24,11 +24,24 @@ interface SettingsState {
   scrobble: boolean
   /** Look up lyrics the server doesn't have on lrclib.net (sends title/artist/album there). */
   lrclib: boolean
-  /** Coffee Recs (recommendation service) base URL. The Discover page asks for setup until this and the key are set. */
+  /**
+   * Use Coffee Recs (the recommendation service) for the Discover page. Off by default: requests
+   * sign in with this account's Subsonic token, so it only goes to a service the user chose.
+   */
+  recsEnabled: boolean
+  /** Coffee Recs base URL. It must check sign-ins against the same Navidrome this app uses. */
   recsUrl: string
-  /** Coffee Recs bearer key (its API_KEY). */
-  recsKey: string
   set: (partial: Partial<Omit<SettingsState, 'set'>>) => void
+}
+
+/** Upgrades saved settings. v0 had a Coffee Recs bearer key (recsKey) instead of a switch: whoever had set one keeps Discover on. */
+export function migrateSettings(persisted: unknown, version: number): Record<string, unknown> {
+  const state = { ...(persisted as Record<string, unknown>) }
+  if (version < 1) {
+    state.recsEnabled = typeof state.recsKey === 'string' && state.recsKey.trim() !== ''
+    delete state.recsKey
+  }
+  return state
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -42,11 +55,15 @@ export const useSettingsStore = create<SettingsState>()(
       maxBitRate: 0,
       scrobble: true,
       lrclib: false,
+      recsEnabled: false,
       recsUrl: 'https://mrecs.udesh.xyz',
-      recsKey: '',
       set: (partial) => set(partial),
     }),
-    { name: 'coffee.settings', partialize: ({ theme, showQuality, searchSource, hideCovers, streamFormat, maxBitRate, scrobble, lrclib, recsUrl, recsKey }) => ({
+    {
+      name: 'coffee.settings',
+      version: 1,
+      migrate: (persisted, version) => migrateSettings(persisted, version) as unknown as SettingsState,
+      partialize: ({ theme, showQuality, searchSource, hideCovers, streamFormat, maxBitRate, scrobble, lrclib, recsEnabled, recsUrl }) => ({
         theme,
         showQuality,
         searchSource,
@@ -55,8 +72,9 @@ export const useSettingsStore = create<SettingsState>()(
         maxBitRate,
         scrobble,
         lrclib,
+        recsEnabled,
         recsUrl,
-        recsKey,
-      }) },
+      }),
+    },
   ),
 )

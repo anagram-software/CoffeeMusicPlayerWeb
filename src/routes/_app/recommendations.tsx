@@ -1,6 +1,6 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { MdAlbum, MdExplore, MdMusicNote, MdNewReleases, MdPerson, MdSettings } from 'react-icons/md'
 import { z } from 'zod'
 import { TabStrip } from '@/components/layout/TabStrip'
@@ -11,12 +11,13 @@ import { VirtualList } from '@/components/library/VirtualList'
 import { REC_CARD_CAPTION_HEIGHT, REC_CARD_REASON_HEIGHT, REC_ROW_HEIGHT, RecArtistRow, type RecHandlers, RecReleaseCard, RecSongRow } from '@/components/recs/RecItems'
 import { Button } from '@/components/ui/button'
 import { plural } from '@/lib/format'
-import type { RecItem, RecsClient } from '@/lib/recs/client'
+import type { RecItem, RecsClient, RecsStatus } from '@/lib/recs/client'
 import { useRecFeedback } from '@/lib/recs/feedback'
 import { reasonText } from '@/lib/recs/reason'
-import { newReleasesQuery, recAlbumsQuery, recArtistsQuery, recSongsQuery, recsStatusQuery } from '@/lib/recs/queries'
+import { newReleasesQuery, recAlbumsQuery, recArtistsQuery, recSongsQuery, recsListKey, recsStatusQuery } from '@/lib/recs/queries'
 import { useRecActions } from '@/lib/recs/useRecActions'
 import { useRecs } from '@/lib/recs/useRecs'
+import { useSettingsStore } from '@/stores/settings'
 import { openSettings } from '@/stores/ui'
 
 export const Route = createFileRoute('/_app/recommendations')({
@@ -55,15 +56,16 @@ function DiscoverPage() {
 }
 
 function Setup() {
+  const enabled = useSettingsStore((s) => s.recsEnabled)
   return (
     <div className="flex flex-col items-center gap-3 px-6 py-16 text-center text-muted-foreground">
       <MdExplore className="size-12 opacity-50" />
       <p className="max-w-md text-sm">
-        Discover shows artists, albums, new releases and songs picked from your library by Coffee Recs, a recommendation service built on MusicBrainz. Add its address and API key
-        to start.
+        Discover shows artists, albums, new releases and songs picked from your library by Coffee Recs, a recommendation service built on MusicBrainz. It signs in with your
+        Navidrome login. {enabled ? 'Add its address to start.' : 'Recommendations are off.'}
       </p>
       <Button variant="outline" onClick={() => openSettings('recommendations')}>
-        <MdSettings /> Set up recommendations
+        <MdSettings /> {enabled ? 'Set up recommendations' : 'Turn on recommendations'}
       </Button>
     </div>
   )
@@ -149,18 +151,40 @@ function DiscoverContent({ recs }: { recs: RecsClient }) {
   )
 }
 
-/** Filter chips, and when the lists were last computed. */
+/** Filter chips, and when your lists were last computed. */
 function Toolbar({ recs, children }: { recs: RecsClient; children?: ReactNode }) {
-  const { data: status } = useQuery(recsStatusQuery(recs))
-  const finished = status?.last_run?.finished_at
+  const { data: status } = useQuery({
+    ...recsStatusQuery(recs),
+    // A first sign-in syncs the library and scores it in the background: check until it's done.
+    refetchInterval: (q) => (q.state.data && q.state.data.user.state !== 'ready' ? PREPARING_POLL : false),
+  })
+  useRefreshWhenReady(recs, status?.user.state)
   return (
     <div className="mb-4 flex flex-wrap items-center gap-2">
       {children}
-      <span className="ml-auto text-xs text-muted-foreground">
-        {status?.running ? 'Updating now…' : finished ? `Updated ${formatWhen(finished)}` : ''}
-      </span>
+      <span className="ml-auto text-xs text-muted-foreground">{status ? statusLine(status, recs.username) : ''}</span>
     </div>
   )
+}
+
+const PREPARING_POLL = 5000
+
+function statusLine(status: RecsStatus, username: string): string {
+  if (status.user.state !== 'ready') return 'Preparing your recommendations…'
+  if (status.updating.includes(status.user.username || username)) return 'Updating your recommendations…'
+  if (status.running) return 'Updating now…'
+  const when = status.user.scored_at ?? status.last_run?.finished_at
+  return when ? `Updated ${formatWhen(when)}` : ''
+}
+
+/** Once a first sync finishes, reload the lists (they were empty while it ran). */
+function useRefreshWhenReady(recs: RecsClient, state: RecsStatus['user']['state'] | undefined) {
+  const queryClient = useQueryClient()
+  const [prev, setPrev] = useState(state)
+  if (state !== prev) {
+    setPrev(state)
+    if (state === 'ready' && prev !== undefined) void queryClient.invalidateQueries({ queryKey: recsListKey(recs) })
+  }
 }
 
 function formatWhen(iso: string): string {

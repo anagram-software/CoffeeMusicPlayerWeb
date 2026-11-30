@@ -12,19 +12,27 @@ describe('normaliseRecsUrl', () => {
 })
 
 describe('RecsClient', () => {
-  const client = new RecsClient('recs.example.com', ' secret-key ')
+  const client = new RecsClient('recs.example.com', { username: 'alice', salt: 'c0ffee', token: 'abc123' })
+  const signIn = 'u=alice&t=abc123&s=c0ffee'
 
   it('builds /api/v1 URLs, repeating list params and skipping empty ones', () => {
     expect(client.buildUrl('/releases/new', { scope: 'related', type: ['album', 'ep'], since: undefined, limit: 60 })).toBe(
-      'https://recs.example.com/api/v1/releases/new?scope=related&type=album&type=ep&limit=60',
+      `https://recs.example.com/api/v1/releases/new?scope=related&type=album&type=ep&limit=60&${signIn}`,
     )
   })
 
-  it('sends the bearer key and parses JSON', async () => {
+  it("signs in with the session's Subsonic token, never a bearer header, and parses JSON", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ total: 0, items: [] })))
     vi.stubGlobal('fetch', fetchMock)
     await expect(client.get('/recommendations/artists')).resolves.toEqual({ total: 0, items: [] })
-    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ Authorization: 'Bearer secret-key' })
+    expect(fetchMock.mock.calls[0][0]).toBe(`https://recs.example.com/api/v1/recommendations/artists?${signIn}`)
+    expect(fetchMock.mock.calls[0][1].headers ?? {}).not.toHaveProperty('Authorization')
+  })
+
+  it('keys the cache by address and account', () => {
+    const bob = new RecsClient('recs.example.com', { username: 'bob', salt: 'x', token: 'y' })
+    expect(client.cacheKey).not.toBe(bob.cacheKey)
+    expect(client.cacheKey).not.toContain('abc123')
   })
 
   it('posts JSON bodies', async () => {
@@ -33,17 +41,30 @@ describe('RecsClient', () => {
     await client.post('/feedback', { mbid: 'x', kind: 'artist', action: 'like' })
     const init = fetchMock.mock.calls[0][1]
     expect(init.method).toBe('POST')
-    expect(init.headers).toMatchObject({ 'Content-Type': 'application/json', Authorization: 'Bearer secret-key' })
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json' })
+    expect(fetchMock.mock.calls[0][0]).toBe(`https://recs.example.com/api/v1/feedback?${signIn}`)
     expect(JSON.parse(init.body)).toEqual({ mbid: 'x', kind: 'artist', action: 'like' })
   })
 
-  it('explains a rejected key', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"detail":"Invalid API key"}', { status: 401 })))
+  it('explains a refused sign-in', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"detail":"wrong username or password"}', { status: 401 })))
     const error = await client.get('/status').catch((e: unknown) => e)
     expect(error).toBeInstanceOf(RecsError)
     expect((error as RecsError).status).toBe(401)
     expect((error as RecsError).isClientError).toBe(true)
-    expect((error as Error).message).toMatch(/API key/)
+    expect((error as Error).message).toMatch(/same.*Navidrome|Navidrome.*signed in/)
+  })
+
+  it('explains admin-only refusals', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"detail":"only the admin"}', { status: 403 })))
+    await expect(client.post('/jobs/run', {})).rejects.toThrow(/admin/)
+  })
+
+  it('passes on Navidrome being down (503)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"detail":"Navidrome unreachable; try again shortly"}', { status: 503 })))
+    const error = (await client.get('/status').catch((e: unknown) => e)) as RecsError
+    expect(error.message).toBe('Coffee Recs: Navidrome unreachable; try again shortly')
+    expect(error.isClientError).toBe(false)
   })
 
   it('passes on FastAPI error details', async () => {

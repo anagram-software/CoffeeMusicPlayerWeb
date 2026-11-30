@@ -6,11 +6,15 @@ import { useCurrentSection } from '@/hooks/useCurrentSection'
 import { navSections, sections } from '@/lib/sections'
 import { type PlaylistInfo, playlistsQuery } from '@/lib/subsonic/queries'
 import { useSubsonic } from '@/stores/session'
+import { useSettingsStore } from '@/stores/settings'
 
 /** Navigation list, used by the desktop sidebar and the mobile drawer. */
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   // Highlight by section, so e.g. an album page keeps "Library" highlighted.
   const current = useCurrentSection()
+  // Discover is Coffee Recs; while recommendations are off it has nothing to show.
+  const recsEnabled = useSettingsStore((s) => s.recsEnabled)
+  const shown = navSections.filter((id) => id !== 'discover' || recsEnabled)
 
   return (
     <nav className="flex h-full flex-col">
@@ -21,7 +25,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </div>
 
       <ul className="flex shrink-0 flex-col gap-0.5 px-2">
-        {navSections.map((id) => {
+        {shown.map((id) => {
           const { label, to, icon: Icon } = sections[id]
           return (
             // Each item carries its own section, so its accent colour is its own.

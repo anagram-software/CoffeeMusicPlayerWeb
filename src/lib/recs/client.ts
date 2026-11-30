@@ -1,8 +1,12 @@
 /*
  * Client for Coffee Recs (~/Projects/coffee-recs), the MusicBrainz recommendation
- * service. REST under /api/v1 with one static bearer key; the service must list
- * this site's origin in its CORS_ORIGINS.
+ * service. REST under /api/v1. Every request signs in as the logged-in Navidrome user
+ * with the same Subsonic parameters the app sends to Navidrome (u, t = md5(password +
+ * salt), s); the service checks them against its Navidrome, so it must be the same server.
+ * Each user gets their own lists. The service must list this site's origin in CORS_ORIGINS.
  */
+
+import type { Credentials } from '@/lib/subsonic/client'
 
 /** One item of any recommendation or release list (the API's RecommendationItem). */
 export interface RecItem {
@@ -52,8 +56,24 @@ export interface FeedbackEntry {
 export interface FeedbackResult {
   mbid: string
   action: FeedbackAction | 'clear'
-  /** False while a run is active; the next scoring picks the change up. */
+  /** The service rescores this user in the background (always true since it went multi-user). */
   rescoring: boolean
+}
+
+/**
+ * ready: lists computed; syncing: signed in, the first lists are on the way; waiting_for_login:
+ * known from Navidrome but never signed in (only seen in the admin's user list).
+ */
+export type RecsUserState = 'ready' | 'syncing' | 'waiting_for_login'
+
+/** GET /me, and `user` in GET /status. */
+export interface RecsUser {
+  username: string
+  display_name: string
+  is_admin: boolean
+  state: RecsUserState
+  library_synced_at: string | null
+  scored_at: string | null
 }
 
 /** The parts of GET /status the app shows. */
@@ -62,7 +82,11 @@ export interface RecsStatus {
   running: boolean
   next_run_at: string | null
   last_run: { started_at: string; finished_at: string | null } | null
+  /** Your library, as matched to MusicBrainz. */
   library: { artists: number; albums: number; confirmed: number; unconfirmed: number; unmatched: number }
+  user: RecsUser
+  /** Users whose lists are being recomputed right now (yours, if you're in it). */
+  updating: string[]
 }
 
 export class RecsError extends Error {
@@ -90,18 +114,25 @@ export function normaliseRecsUrl(input: string): string {
   return url.replace(/\/+$/, '')
 }
 
+/** The Subsonic sign-in the service checks: the session's, never the password. */
+export type RecsCredentials = Pick<Credentials, 'username' | 'salt' | 'token'>
+
 export class RecsClient {
   readonly url: string
-  private readonly key: string
+  private readonly credentials: RecsCredentials
 
-  constructor(url: string, key: string) {
+  constructor(url: string, credentials: RecsCredentials) {
     this.url = normaliseRecsUrl(url)
-    this.key = key.trim()
+    this.credentials = credentials
   }
 
-  /** Identifies the client in query keys, so changing the address or key refetches. */
+  get username() {
+    return this.credentials.username
+  }
+
+  /** Identifies the client in query keys: another address or account never sees cached lists. */
   get cacheKey() {
-    return `${this.url}|${this.key.slice(-6)}`
+    return `${this.url}|${this.credentials.username}`
   }
 
   buildUrl(path: string, params: Params = {}): string {
@@ -110,6 +141,10 @@ export class RecsClient {
       if (v === undefined || v === null) continue
       for (const item of Array.isArray(v) ? v : [v]) search.append(k, String(item))
     }
+    const { username, token, salt } = this.credentials
+    search.set('u', username)
+    search.set('t', token)
+    search.set('s', salt)
     const qs = search.toString()
     return `${this.url}/api/v1${path}${qs ? `?${qs}` : ''}`
   }
@@ -129,7 +164,7 @@ export class RecsClient {
   private async request<T>(url: string, init: RequestInit): Promise<T> {
     let res: Response
     try {
-      res = await fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${this.key}` } })
+      res = await fetch(url, init)
     } catch (e) {
       if ((e as Error).name === 'AbortError') throw e
       // Browsers report a CORS refusal exactly like a network failure.
@@ -141,7 +176,9 @@ export class RecsClient {
 }
 
 async function errorMessage(res: Response): Promise<string> {
-  if (res.status === 401 || res.status === 403) return 'Coffee Recs rejected the API key. Check it in Settings → Recommendations.'
+  if (res.status === 401)
+    return "Coffee Recs couldn't confirm your sign-in with Navidrome. It checks logins against its own Navidrome server, which must be the one you're signed in to."
+  if (res.status === 403) return 'Only the Coffee Recs admin can do that.'
   let detail = ''
   try {
     const body = (await res.json()) as { detail?: unknown }
