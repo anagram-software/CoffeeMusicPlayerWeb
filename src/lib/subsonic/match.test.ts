@@ -1,6 +1,6 @@
 import type { Child } from 'subsonic-api'
 import { describe, expect, it } from 'vitest'
-import { artistMatches, coreTitle, normalise, pickMatch, searchTitle } from './match'
+import { artistMatches, coreTitle, matchScore, normalise, pickMatch, primaryArtist, searchTitle } from './match'
 
 const song = (id: string, title: string, artist: string, album = 'Album'): Child => ({ id, title, artist, album, isDir: false }) as Child
 
@@ -72,5 +72,19 @@ describe('pickMatch', () => {
         song('lib2', 'Karma Police (Live)', 'Radiohead'),
       ]),
     ).toBeUndefined()
+  })
+})
+
+describe('several credited artists', () => {
+  it('takes the first as the main artist', () => {
+    expect(primaryArtist('Dom Dolla, Solomun, Skepta')).toBe('Dom Dolla')
+    expect(primaryArtist('Mau P')).toBe('Mau P')
+  })
+
+  it('matches a library song credited to the main artist, or to them all', () => {
+    const wanted = { artist: 'Prospa, Cloonee, Sybil', title: 'Free Your Mind' }
+    expect(matchScore(wanted, { id: '1', title: 'Free Your Mind', artist: 'Prospa' } as never)).toBe(2)
+    expect(matchScore(wanted, { id: '2', title: 'Free Your Mind', artist: 'Prospa, Cloonee, Sybil' } as never)).toBe(2)
+    expect(matchScore(wanted, { id: '3', title: 'Free Your Mind', artist: 'Sybil' } as never)).toBe(0)
   })
 })

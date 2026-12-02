@@ -8,6 +8,8 @@
  * development). It's undocumented and may change without notice.
  */
 
+import type { ImportTrack } from './importTrack'
+
 /** Same-origin proxy path standing in for https://www.last.fm/player/station/user/ */
 const PROXY_PATH = '/lastfm/station'
 /** Safety stop: 50 tracks a page, so 2,000 tracks. */
@@ -18,10 +20,7 @@ export interface LastfmPlaylistRef {
   id: string
 }
 
-export interface LastfmTrack {
-  artist: string
-  title: string
-}
+export type LastfmTrack = ImportTrack
 
 export class LastfmError extends Error {
   constructor(message: string) {

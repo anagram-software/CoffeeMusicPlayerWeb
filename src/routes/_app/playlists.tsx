@@ -3,11 +3,13 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { MdAdd, MdDownload, MdQueueMusic } from 'react-icons/md'
 import { PlaylistCard } from '@/components/library/AlbumCard'
-import { LastfmImportDialog } from '@/components/library/LastfmImportDialog'
+import { PlaylistImportDialog } from '@/components/library/PlaylistImportDialog'
 import { PlaylistNameDialog } from '@/components/library/PlaylistNameDialog'
 import { EmptyState, ErrorState, GridSkeleton } from '@/components/library/states'
 import { VirtualGrid } from '@/components/library/VirtualGrid'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import type { ImportSourceId } from '@/lib/importSources'
 import { usePlaylistMutations } from '@/lib/subsonic/playlists'
 import { playlistsQuery } from '@/lib/subsonic/queries'
 import { getClient, useSessionStore, useSubsonic } from '@/stores/session'
@@ -22,7 +24,7 @@ function PlaylistsPage() {
   const query = useQuery(playlistsQuery(useSubsonic()))
   const username = useSessionStore((s) => s.session?.user.name)
   const [createOpen, setCreateOpen] = useState(false)
-  const [importOpen, setImportOpen] = useState(false)
+  const [importSource, setImportSource] = useState<ImportSourceId | null>(null)
   const { create } = usePlaylistMutations()
   const navigate = useNavigate()
 
@@ -31,9 +33,17 @@ function PlaylistsPage() {
       <div className="mb-4 flex items-center justify-between">
         <span className="text-sm text-muted-foreground">{query.data ? `${query.data.length} playlists` : ' '}</span>
         <div className="flex gap-2">
-          <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>
-            <MdDownload className="size-4" /> Import from Last.fm
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline">
+                <MdDownload className="size-4" /> Import
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setImportSource('spotify')}>From Spotify…</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setImportSource('lastfm')}>From Last.fm…</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button size="sm" onClick={() => setCreateOpen(true)}>
             <MdAdd className="size-4" /> New playlist
           </Button>
@@ -54,7 +64,7 @@ function PlaylistsPage() {
         />
       )}
 
-      <LastfmImportDialog open={importOpen} onOpenChange={setImportOpen} />
+      <PlaylistImportDialog source={importSource} onOpenChange={(open) => !open && setImportSource(null)} />
 
       <PlaylistNameDialog
         open={createOpen}

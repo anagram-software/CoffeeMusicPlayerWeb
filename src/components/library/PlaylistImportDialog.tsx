@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { plural } from '@/lib/format'
-import { fetchPlaylistTracks, type LastfmPlaylistRef, parsePlaylistUrl } from '@/lib/lastfm'
+import { IMPORT_SOURCES, type ImportSource, type ImportSourceId, type ParsedLink } from '@/lib/importSources'
 import { externalProvider, isExternalId } from '@/lib/subsonic/external'
 import { importPlaylist, matchTracks, type MatchedTrack } from '@/lib/subsonic/importPlaylist'
 import { cn } from '@/lib/utils'
@@ -15,41 +15,53 @@ import { useSubsonic } from '@/stores/session'
 type Step =
   | { kind: 'form'; error?: string }
   | { kind: 'loading'; message: string }
-  | { kind: 'review'; ref: LastfmPlaylistRef; url: string; matches: MatchedTrack[] }
+  | { kind: 'review'; link: ParsedLink; name: string; note?: string; matches: MatchedTrack[] }
 
 /**
- * Imports a public Last.fm playlist from its link: fetch the tracks, match each
- * against the library (falling back to the streaming provider through
- * Octo-Fiesta), review, then create the playlist in the background.
+ * Imports a public Last.fm or Spotify playlist from its link: fetch the tracks,
+ * match each against the library (falling back to the streaming provider
+ * through Octo-Fiesta), review, then create the playlist in the background.
  */
-export function LastfmImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function PlaylistImportDialog({
+  source: sourceId,
+  onOpenChange,
+}: {
+  /** Which service to import from; null keeps the dialog closed. */
+  source: ImportSourceId | null
+  onOpenChange: (open: boolean) => void
+}) {
+  // Keep showing the last source while the dialog animates closed.
+  const [lastId, setLastId] = useState<ImportSourceId>(sourceId ?? 'lastfm')
+  if (sourceId && sourceId !== lastId) setLastId(sourceId)
+  const source = IMPORT_SOURCES[sourceId ?? lastId]
+  const open = sourceId !== null
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent data-section="playlists" className="flex max-h-[min(85dvh,44rem)] flex-col gap-4 sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Import from Last.fm</DialogTitle>
+          <DialogTitle>Import from {source.label}</DialogTitle>
           <DialogDescription>Songs that aren’t in your library are added from Qobuz and downloaded to your server.</DialogDescription>
         </DialogHeader>
-        {open && <ImportFlow onClose={() => onOpenChange(false)} />}
+        {open && <ImportFlow key={source.id} source={source} onClose={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
   )
 }
 
-function ImportFlow({ onClose }: { onClose: () => void }) {
+function ImportFlow({ source, onClose }: { source: ImportSource; onClose: () => void }) {
   const client = useSubsonic()
   const navigate = useNavigate()
   const [step, setStep] = useState<Step>({ kind: 'form' })
   const abortRef = useRef<AbortController | null>(null)
   useEffect(() => () => abortRef.current?.abort(), [])
 
-  const find = async (ref: LastfmPlaylistRef, url: string) => {
+  const find = async (link: ParsedLink) => {
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
     try {
-      setStep({ kind: 'loading', message: 'Fetching from Last.fm…' })
-      const tracks = await fetchPlaylistTracks(ref, controller.signal)
+      setStep({ kind: 'loading', message: `Fetching from ${source.label}…` })
+      const { name, tracks, note } = await link.load(controller.signal)
       if (tracks.length === 0) {
         setStep({ kind: 'form', error: 'That playlist is empty.' })
         return
@@ -61,7 +73,7 @@ function ImportFlow({ onClose }: { onClose: () => void }) {
         (done) => setStep({ kind: 'loading', message: `Finding songs: ${done} of ${tracks.length}` }),
         controller.signal,
       )
-      setStep({ kind: 'review', ref, url, matches })
+      setStep({ kind: 'review', link, name: name ?? link.fallbackName, note, matches })
     } catch (e) {
       if (controller.signal.aborted) return
       setStep({ kind: 'form', error: (e as Error).message })
@@ -89,14 +101,15 @@ function ImportFlow({ onClose }: { onClose: () => void }) {
   if (step.kind === 'review') {
     return (
       <Review
-        defaultName={`${step.ref.user}'s Last.fm playlist`}
+        defaultName={step.name}
+        note={step.note}
         matches={step.matches}
         onBack={() => setStep({ kind: 'form' })}
         onImport={(name) => {
           onClose()
           void importPlaylist(client, {
             name,
-            comment: `Imported from Last.fm: ${step.url}`,
+            comment: `Imported from ${source.label}: ${step.link.url}`,
             songs: step.matches.flatMap((m) => (m.song ? [m.song] : [])),
             onOpen: (id) => navigate({ to: '/playlist/$id', params: { id } }),
           })
@@ -105,14 +118,14 @@ function ImportFlow({ onClose }: { onClose: () => void }) {
     )
   }
 
-  return <UrlForm error={step.error} onSubmit={find} />
+  return <UrlForm source={source} error={step.error} onSubmit={find} />
 }
 
-function UrlForm({ error, onSubmit }: { error?: string; onSubmit: (ref: LastfmPlaylistRef, url: string) => void }) {
+function UrlForm({ source, error, onSubmit }: { source: ImportSource; error?: string; onSubmit: (link: ParsedLink) => void }) {
   const [url, setUrl] = useState('')
   const [touched, setTouched] = useState(false)
-  const ref = parsePlaylistUrl(url)
-  const invalid = touched && url.trim() !== '' && !ref
+  const link = source.parse(url)
+  const invalid = touched && url.trim() !== '' && !link
 
   return (
     <form
@@ -120,30 +133,30 @@ function UrlForm({ error, onSubmit }: { error?: string; onSubmit: (ref: LastfmPl
       onSubmit={(e) => {
         e.preventDefault()
         setTouched(true)
-        if (ref) onSubmit(ref, `https://www.last.fm/user/${ref.user}/playlists/${ref.id}`)
+        if (link) onSubmit(link)
       }}
     >
       <div className="grid gap-1.5">
-        <Label htmlFor="lastfm-url">Playlist link</Label>
+        <Label htmlFor="import-url">Playlist link</Label>
         <Input
-          id="lastfm-url"
+          id="import-url"
           autoFocus
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           onBlur={() => setTouched(true)}
-          placeholder="https://www.last.fm/user/…/playlists/…"
+          placeholder={source.placeholder}
           aria-invalid={invalid}
           autoComplete="off"
           spellCheck={false}
         />
-        <p className="text-xs text-muted-foreground">The playlist must be public. Copy the link from the playlist’s page on last.fm.</p>
+        <p className="text-xs text-muted-foreground">{source.hint}</p>
       </div>
 
-      {invalid && <p className="text-sm text-destructive">That doesn’t look like a Last.fm playlist link.</p>}
+      {invalid && <p className="text-sm text-destructive">That doesn’t look like a {source.label} playlist link.</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
 
       <DialogFooter>
-        <Button type="submit" disabled={!ref}>
+        <Button type="submit" disabled={!link}>
           Find songs
         </Button>
       </DialogFooter>
@@ -153,11 +166,13 @@ function UrlForm({ error, onSubmit }: { error?: string; onSubmit: (ref: LastfmPl
 
 function Review({
   defaultName,
+  note,
   matches,
   onBack,
   onImport,
 }: {
   defaultName: string
+  note?: string
   matches: MatchedTrack[]
   onBack: () => void
   onImport: (name: string) => void
@@ -177,8 +192,8 @@ function Review({
       }}
     >
       <div className="grid gap-1.5">
-        <Label htmlFor="lastfm-name">Playlist name</Label>
-        <Input id="lastfm-name" value={name} onChange={(e) => setName(e.target.value)} />
+        <Label htmlFor="import-name">Playlist name</Label>
+        <Input id="import-name" value={name} onChange={(e) => setName(e.target.value)} />
       </div>
 
       <p className="text-sm text-muted-foreground">
@@ -186,6 +201,7 @@ function Review({
         {external > 0 && `, ${external} to download`}
         {missing > 0 && `, ${missing} not found`}.
       </p>
+      {note && <p className="text-sm text-muted-foreground">{note}</p>}
 
       <ol className="-mx-2 min-h-0 flex-1 overflow-y-auto">
         {matches.map(({ wanted, song }, i) => (

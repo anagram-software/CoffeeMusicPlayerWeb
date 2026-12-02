@@ -3,7 +3,7 @@ import { isExternalId } from './external'
 import { looksLikeCover } from './relevance'
 
 /*
- * Matching tracks from another service (Last.fm) against search3 results:
+ * Matching tracks from another service (Last.fm, Spotify) against search3 results:
  * library songs and, through Octo-Fiesta, streaming-provider songs.
  */
 
@@ -57,9 +57,18 @@ export function artistMatches(wanted: string, candidate: string): boolean {
   return longer.startsWith(`${shorter} `)
 }
 
+/**
+ * First of several artists: Last.fm and Spotify list every credited artist
+ * ("Dom Dolla, Solomun, Skepta"), where the library usually has the main one.
+ */
+export function primaryArtist(artist: string): string {
+  return artist.split(', ')[0].trim() || artist
+}
+
 /** 2 = exact title, 1 = same title once edition labels are removed, 0 = not this song. */
 export function matchScore(wanted: { artist: string; title: string }, song: Child): number {
-  if (!song.title || !artistNames(song).some((n) => artistMatches(wanted.artist, n))) return 0
+  const main = primaryArtist(wanted.artist)
+  if (!song.title || !artistNames(song).some((n) => artistMatches(wanted.artist, n) || artistMatches(main, n))) return 0
   if (looksLikeCover(song.title, song.album, song.artist) && !looksLikeCover(wanted.title, wanted.artist)) return 0
   if (normalise(song.title) === normalise(wanted.title)) return 2
   return coreTitle(song.title) === coreTitle(wanted.title) ? 1 : 0

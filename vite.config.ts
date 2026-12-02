@@ -6,20 +6,27 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import pkg from './package.json' with { type: 'json' }
 
-// Last.fm's playlist JSON has no CORS headers, so the app fetches it through
-// this same-origin path. Mirrors the /lastfm/station/ location in docker/nginx.conf.
-const lastfmProxy = {
+// Last.fm's playlist JSON and Spotify's playlist embed page have no CORS
+// headers, so the app fetches them through these same-origin paths. Mirrors the
+// /lastfm/station/ and /spotify/embed/playlist/ locations in docker/nginx.conf.
+const importProxy = {
   '/lastfm/station/': {
     target: 'https://www.last.fm',
     changeOrigin: true,
     rewrite: (path: string) => path.replace(/^\/lastfm\/station\//, '/player/station/user/'),
   },
+  '/spotify/embed/playlist/': {
+    target: 'https://open.spotify.com',
+    changeOrigin: true,
+    rewrite: (path: string) => path.replace(/^\/spotify\/embed\/playlist\//, '/embed/playlist/'),
+    headers: { Cookie: '' },
+  },
 }
 
 // https://vite.dev/config/
 export default defineConfig({
-  server: { proxy: lastfmProxy },
-  preview: { proxy: lastfmProxy },
+  server: { proxy: importProxy },
+  preview: { proxy: importProxy },
   plugins: [
     // Must come before react(): generates src/routeTree.gen.ts from src/routes/
     tanstackRouter({ target: 'react', autoCodeSplitting: true }),
