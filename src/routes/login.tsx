@@ -29,7 +29,7 @@ function LoginPage() {
   const navigate = useNavigate()
   const setSession = useSessionStore((s) => s.setSession)
   // Pre-fill the last server so re-logging in is quicker.
-  const lastUrl = localStorage.getItem('coffee.lastServer') ?? ''
+  const lastUrl = localStorage.getItem('coffee.lastServer') ?? 'https://mapi.udesh.xyz'
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),

@@ -9,5 +9,6 @@ services:
     image: coffee-music-player-web:local
     container_name: coffee-music-player-web
     ports:
-      - "${PORT:-8080}:8080"
+      - "127.0.0.1:8097:8080"
+      - "100.68.235.83:8097:8080"
     restart: unless-stopped
